@@ -10,9 +10,10 @@ import 'package:sumaflow_digest_privacy_core/testing.dart';
 
 /// A manifest matching the shipped Digest posture: on-device permissions only,
 /// INTERNET declared *with* its model-download rationale, cleartext and adb
-/// backup both off.
+/// backup both off, and Google's datatransport upload backend removed.
 const _compliantManifest = '''
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <uses-permission android:name="android.permission.CAMERA"/>
     <!-- The single allowed outbound path: the optional, Wi-Fi gated AI model
@@ -23,8 +24,22 @@ const _compliantManifest = '''
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false">
+        <service
+            android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery"
+            tools:node="merge">
+            <meta-data
+                android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
+                tools:node="remove" />
+        </service>
     </application>
 </manifest>
+''';
+
+/// The compliant manifest's datatransport removal, as one string to swap out.
+const _uploadRemoval = '''
+            <meta-data
+                android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
+                tools:node="remove" />
 ''';
 
 /// Every domain excluded from both cloud backup and device transfer.
@@ -163,6 +178,36 @@ void main() {
       );
     });
 
+    test('flags the datatransport upload backend left registered', () {
+      final manifest = _compliantManifest.replaceFirst(_uploadRemoval, '');
+      expect(
+        privacyManifestViolations(manifest),
+        contains(contains('datatransport upload backend')),
+      );
+    });
+
+    test('flags the upload backend merely named, not removed', () {
+      final manifest = _compliantManifest.replaceFirst(
+        _uploadRemoval,
+        '            <meta-data\n'
+        '                android:name="$kDatatransportUploadBackend"\n'
+        '                android:value="cct" />\n',
+      );
+      expect(
+        privacyManifestViolations(manifest),
+        contains(contains('datatransport upload backend')),
+      );
+    });
+
+    test('accepts the removal with its attributes in either order', () {
+      final manifest = _compliantManifest.replaceFirst(
+        _uploadRemoval,
+        '            <meta-data tools:node="remove"\n'
+        '                android:name="$kDatatransportUploadBackend" />\n',
+      );
+      expect(privacyManifestViolations(manifest), isEmpty);
+    });
+
     test('the transport rules can be waived explicitly', () {
       final manifest = _compliantManifest
           .replaceFirst('android:allowBackup="false"', '')
@@ -170,13 +215,15 @@ void main() {
           .replaceFirst(
             'android:dataExtractionRules="@xml/data_extraction_rules"',
             '',
-          );
+          )
+          .replaceFirst(_uploadRemoval, '');
       expect(
         privacyManifestViolations(
           manifest,
           requireBackupDisabled: false,
           requireCleartextDisabled: false,
           requireDataExtractionRules: false,
+          requireDatatransportUploadRemoved: false,
         ),
         isEmpty,
       );

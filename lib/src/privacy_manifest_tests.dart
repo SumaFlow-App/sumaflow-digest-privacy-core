@@ -66,6 +66,16 @@ const List<String> kDefaultTelemetryPackages = <String>[
   'facebook_app_events',
 ];
 
+/// The meta-data that registers the upload backend (CCT) of Google's
+/// datatransport runtime. Libraries such as ML Kit and Play Billing log usage
+/// and diagnostics through that runtime, which uploads the batches to
+/// firebaselogging.googleapis.com from the app's own process. An app manifest
+/// that removes this entry (`tools:node="remove"`) leaves the runtime with no
+/// backend, so it drops every batch instead of uploading it; the libraries
+/// themselves keep working.
+const String kDatatransportUploadBackend =
+    'backend:com.google.android.datatransport.cct.CctBackendFactory';
+
 /// The storage domains an Android data-extraction rules file can name. Every
 /// one must be excluded, from both cloud backup and device-to-device transfer,
 /// for nothing in app storage to leave the phone through Android's own backup.
@@ -92,6 +102,7 @@ List<String> privacyManifestViolations(
   bool requireCleartextDisabled = true,
   bool requireBackupDisabled = true,
   bool requireDataExtractionRules = true,
+  bool requireDatatransportUploadRemoved = true,
 }) {
   final violations = <String>[];
 
@@ -149,7 +160,35 @@ List<String> privacyManifestViolations(
     );
   }
 
+  // Third-party SDKs (ML Kit, Play Billing) carry their own telemetry
+  // uploader; the manifest has to switch it off, or usage data leaves the
+  // phone however private the app's own code is.
+  if (requireDatatransportUploadRemoved &&
+      !_removesMetaData(manifest, kDatatransportUploadBackend)) {
+    violations.add(
+      "Google's datatransport upload backend must be removed: add "
+      '<meta-data android:name="$kDatatransportUploadBackend" '
+      'tools:node="remove" /> inside a TransportBackendDiscovery <service> '
+      'with tools:node="merge", or ML Kit / Play Billing usage logs are '
+      'uploaded from this app.',
+    );
+  }
+
   return violations;
+}
+
+/// Whether [manifest] has a `<meta-data>` element named [name] that carries
+/// `tools:node="remove"`, in either attribute order.
+bool _removesMetaData(String manifest, String name) {
+  final elements = RegExp(r'<meta-data\b[^>]*>', dotAll: true);
+  return elements
+      .allMatches(manifest)
+      .map((m) => m.group(0)!)
+      .any(
+        (e) =>
+            e.contains('android:name="$name"') &&
+            e.contains('tools:node="remove"'),
+      );
 }
 
 /// Returns a violation string for every storage domain the data-extraction
@@ -223,6 +262,7 @@ void privacyManifestTests({
   bool requireCleartextDisabled = true,
   bool requireBackupDisabled = true,
   bool requireDataExtractionRules = true,
+  bool requireDatatransportUploadRemoved = true,
 }) {
   group('PRIVACY: Android manifest', () {
     test('Manifest honours the permission + transport contract', () {
@@ -234,6 +274,7 @@ void privacyManifestTests({
         requireCleartextDisabled: requireCleartextDisabled,
         requireBackupDisabled: requireBackupDisabled,
         requireDataExtractionRules: requireDataExtractionRules,
+        requireDatatransportUploadRemoved: requireDatatransportUploadRemoved,
       );
       expect(
         violations,

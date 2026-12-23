@@ -29,7 +29,7 @@ dependencies:
   # from a 9.x build straight to an 11.x build can no longer read its own
   # master key. Move to 11.x only after a 10.x release has run on the installed
   # base. See lib/src/storage/secure_storage.dart.
-  flutter_secure_storage: ^10.3.1
+  flutter_secure_storage: ^10.3.4
   crypto: ^3.0.8                  # SHA-256 for the export audit hash
   # flutter_test is a *runtime* dependency on purpose: privacyManifestTests()
   # and the HTTP-asserting override live in lib/ (exported via testing.dart) so

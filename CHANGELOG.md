@@ -3,12 +3,12 @@
 ## 0.3.0
 
 Moves the core to the December 2026 toolchain (Flutter 3.50.4, Dart 3.14,
-Riverpod 3.5, flutter_secure_storage 10.3) and closes two ways the master key
+Riverpod 3.5, flutter_secure_storage 10.3.4) and closes two ways the master key
 could be lost.
 
 ### Changed
 
-- **Secure storage moves from flutter_secure_storage 9.x to 10.3.** 10.x drops
+- **Secure storage moves from flutter_secure_storage 9.x to 10.3.4.** 10.x drops
   the deprecated Jetpack Security backend. On the first access after the
   upgrade it re-encrypts the values 9.x stored into its own cipher storage
   (RSA/ECB/OAEP key wrapping, AES-256-GCM values); if that fails it keeps
@@ -38,6 +38,12 @@ could be lost.
   transfer, so the manifest must name data-extraction rules, and
   `privacyManifestTests(dataExtractionRulesPath: …)` checks that the rules
   exclude every storage domain from both cloud backup and device transfer.
+- A `requireDatatransportUploadRemoved` manifest rule (default on). ML Kit and
+  Play Billing log usage and diagnostics through Google's datatransport
+  runtime, which uploads them to firebaselogging.googleapis.com from the app's
+  own process. The manifest must remove the runtime's upload backend
+  (`kDatatransportUploadBackend`, with `tools:node="remove"`) so the batches
+  are dropped on the device instead.
 
 ## 0.2.0
 
