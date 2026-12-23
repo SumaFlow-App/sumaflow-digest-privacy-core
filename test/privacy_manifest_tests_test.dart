@@ -11,7 +11,9 @@ import 'package:sumaflow_digest_privacy_core/testing.dart';
 /// A manifest matching the shipped Digest posture: on-device permissions only
 /// (the camera plugin's RECORD_AUDIO stripped from the merged manifest),
 /// INTERNET declared *with* its model-download rationale, cleartext and adb
-/// backup both off, and Google's datatransport upload backend removed.
+/// backup both off, Google's datatransport upload backend removed, and the
+/// AndroidX emoji initializer (which has Play services download a font for the
+/// app at launch) switched off.
 const _compliantManifest = '''
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
@@ -34,6 +36,14 @@ const _compliantManifest = '''
                 android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
                 tools:node="remove" />
         </service>
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="app.example.androidx-startup"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
     </application>
 </manifest>
 ''';
@@ -42,6 +52,13 @@ const _compliantManifest = '''
 const _uploadRemoval = '''
             <meta-data
                 android:name="backend:com.google.android.datatransport.cct.CctBackendFactory"
+                tools:node="remove" />
+''';
+
+/// The compliant manifest's emoji-initializer removal, as one string to swap.
+const _emojiRemoval = '''
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
                 tools:node="remove" />
 ''';
 
@@ -261,6 +278,36 @@ void main() {
       expect(privacyManifestViolations(manifest), isEmpty);
     });
 
+    test('flags the emoji initializer left switched on', () {
+      final manifest = _compliantManifest.replaceFirst(_emojiRemoval, '');
+      expect(
+        privacyManifestViolations(manifest),
+        contains(contains('emoji font download')),
+      );
+    });
+
+    test('accepts the emoji removal with its attributes in either order', () {
+      final manifest = _compliantManifest.replaceFirst(
+        _emojiRemoval,
+        '            <meta-data tools:node="remove"\n'
+        '                android:name="$kEmojiCompatInitializer" />\n',
+      );
+      expect(privacyManifestViolations(manifest), isEmpty);
+    });
+
+    test('a removal written only inside a comment does not count', () {
+      final manifest = _compliantManifest.replaceFirst(
+        _emojiRemoval,
+        '            <!-- <meta-data\n'
+        '                android:name="$kEmojiCompatInitializer"\n'
+        '                tools:node="remove" /> -->\n',
+      );
+      expect(
+        privacyManifestViolations(manifest),
+        contains(contains('emoji font download')),
+      );
+    });
+
     test('the transport rules can be waived explicitly', () {
       final manifest = _compliantManifest
           .replaceFirst('android:allowBackup="false"', '')
@@ -269,7 +316,8 @@ void main() {
             'android:dataExtractionRules="@xml/data_extraction_rules"',
             '',
           )
-          .replaceFirst(_uploadRemoval, '');
+          .replaceFirst(_uploadRemoval, '')
+          .replaceFirst(_emojiRemoval, '');
       expect(
         privacyManifestViolations(
           manifest,
@@ -277,6 +325,7 @@ void main() {
           requireCleartextDisabled: false,
           requireDataExtractionRules: false,
           requireDatatransportUploadRemoved: false,
+          requireEmojiFontDownloadRemoved: false,
         ),
         isEmpty,
       );

@@ -76,6 +76,16 @@ const List<String> kDefaultTelemetryPackages = <String>[
 const String kDatatransportUploadBackend =
     'backend:com.google.android.datatransport.cct.CctBackendFactory';
 
+/// androidx.emoji2's startup initializer (arrives with androidx.appcompat).
+/// At every app start it asks Google Play services for the downloadable emoji
+/// font, which Play services fetches over the network and charges to the app,
+/// about 2.9 MB on first launch, before the user does anything. A Flutter app
+/// draws text with its own fonts and never uses it. Removing this meta-data
+/// from `androidx.startup.InitializationProvider` stops the request; the
+/// other startup initializers keep running.
+const String kEmojiCompatInitializer =
+    'androidx.emoji2.text.EmojiCompatInitializer';
+
 /// The storage domains an Android data-extraction rules file can name. Every
 /// one must be excluded, from both cloud backup and device-to-device transfer,
 /// for nothing in app storage to leave the phone through Android's own backup.
@@ -103,6 +113,7 @@ List<String> privacyManifestViolations(
   bool requireBackupDisabled = true,
   bool requireDataExtractionRules = true,
   bool requireDatatransportUploadRemoved = true,
+  bool requireEmojiFontDownloadRemoved = true,
 }) {
   final violations = <String>[];
 
@@ -175,6 +186,19 @@ List<String> privacyManifestViolations(
     );
   }
 
+  // Same shape, for a download rather than an upload: emoji2's initializer
+  // makes Play services fetch a font on the app's behalf at every start.
+  if (requireEmojiFontDownloadRemoved &&
+      !_removesMetaData(manifest, kEmojiCompatInitializer)) {
+    violations.add(
+      'The emoji font download must be switched off: add '
+      '<meta-data android:name="$kEmojiCompatInitializer" '
+      'tools:node="remove" /> inside an androidx.startup.InitializationProvider '
+      '<provider> with tools:node="merge", or Google Play services downloads '
+      'the emoji-compat font for this app at launch.',
+    );
+  }
+
   return violations;
 }
 
@@ -202,9 +226,11 @@ bool _declaresPermission(String manifest, String name) {
 /// Whether [manifest] has a `<meta-data>` element named [name] that carries
 /// `tools:node="remove"`, in either attribute order.
 bool _removesMetaData(String manifest, String name) {
+  // Comments first: a removal that is only written down does nothing.
+  final code = manifest.replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
   final elements = RegExp(r'<meta-data\b[^>]*>', dotAll: true);
   return elements
-      .allMatches(manifest)
+      .allMatches(code)
       .map((m) => m.group(0)!)
       .any(
         (e) =>
@@ -285,6 +311,7 @@ void privacyManifestTests({
   bool requireBackupDisabled = true,
   bool requireDataExtractionRules = true,
   bool requireDatatransportUploadRemoved = true,
+  bool requireEmojiFontDownloadRemoved = true,
 }) {
   group('PRIVACY: Android manifest', () {
     test('Manifest honours the permission + transport contract', () {
@@ -297,6 +324,7 @@ void privacyManifestTests({
         requireBackupDisabled: requireBackupDisabled,
         requireDataExtractionRules: requireDataExtractionRules,
         requireDatatransportUploadRemoved: requireDatatransportUploadRemoved,
+        requireEmojiFontDownloadRemoved: requireEmojiFontDownloadRemoved,
       );
       expect(
         violations,

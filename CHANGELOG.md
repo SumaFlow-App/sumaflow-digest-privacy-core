@@ -44,6 +44,15 @@ could be lost.
   own process. The manifest must remove the runtime's upload backend
   (`kDatatransportUploadBackend`, with `tools:node="remove"`) so the batches
   are dropped on the device instead.
+- A `requireEmojiFontDownloadRemoved` manifest rule (default on). AppCompat
+  pulls in AndroidX emoji2, whose startup initializer asks Google Play services
+  for the downloadable emoji font; Play services then downloads about 2.9 MB
+  over the network for the app at first launch, before the user has done
+  anything. A Flutter app draws text with its own fonts and never uses that
+  font. The manifest must remove `kEmojiCompatInitializer` from
+  `androidx.startup.InitializationProvider` (with `tools:node="remove"`).
+  Removals written only inside comments no longer count for either meta-data
+  rule.
 
 ### Fixed
 
