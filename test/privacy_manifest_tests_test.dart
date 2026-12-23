@@ -21,10 +21,29 @@ const _compliantManifest = '''
     <application
         android:label="SumaFlow Digest"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:usesCleartextTraffic="false">
     </application>
 </manifest>
 ''';
+
+/// Every domain excluded from both cloud backup and device transfer.
+String _rules({
+  String cloudExtra = '',
+  String transferExtra = '',
+  String omitFromTransfer = '',
+}) {
+  String excludes(String omit) => kDataExtractionDomains
+      .where((d) => d != omit)
+      .map((d) => '        <exclude domain="$d" path="." />\n')
+      .join();
+  return '<?xml version="1.0" encoding="utf-8"?>\n'
+      '<data-extraction-rules>\n'
+      '    <cloud-backup>\n${excludes('')}$cloudExtra    </cloud-backup>\n'
+      '    <device-transfer>\n'
+      '${excludes(omitFromTransfer)}$transferExtra    </device-transfer>\n'
+      '</data-extraction-rules>\n';
+}
 
 void main() {
   group('privacyManifestViolations', () {
@@ -133,18 +152,76 @@ void main() {
       );
     });
 
+    test('flags missing data-extraction rules (Android 12+ transfer)', () {
+      final manifest = _compliantManifest.replaceFirst(
+        '        android:dataExtractionRules="@xml/data_extraction_rules"\n',
+        '',
+      );
+      expect(
+        privacyManifestViolations(manifest),
+        contains(contains('dataExtractionRules')),
+      );
+    });
+
     test('the transport rules can be waived explicitly', () {
       final manifest = _compliantManifest
           .replaceFirst('android:allowBackup="false"', '')
-          .replaceFirst('android:usesCleartextTraffic="false"', '');
+          .replaceFirst('android:usesCleartextTraffic="false"', '')
+          .replaceFirst(
+            'android:dataExtractionRules="@xml/data_extraction_rules"',
+            '',
+          );
       expect(
         privacyManifestViolations(
           manifest,
           requireBackupDisabled: false,
           requireCleartextDisabled: false,
+          requireDataExtractionRules: false,
         ),
         isEmpty,
       );
+    });
+  });
+
+  group('privacyDataExtractionViolations', () {
+    test('rules that exclude every domain from both paths are clean', () {
+      expect(privacyDataExtractionViolations(_rules()), isEmpty);
+    });
+
+    test('flags a domain left out of device transfer', () {
+      expect(
+        privacyDataExtractionViolations(_rules(omitFromTransfer: 'database')),
+        [contains('<device-transfer> does not exclude domain "database"')],
+      );
+    });
+
+    test('flags an include, even next to complete excludes', () {
+      expect(
+        privacyDataExtractionViolations(
+          _rules(cloudExtra: '        <include domain="file" path="." />\n'),
+        ),
+        [contains('<cloud-backup> includes data')],
+      );
+    });
+
+    test('flags a missing section', () {
+      final rules = _rules().replaceFirst(
+        RegExp(r'<cloud-backup>.*?</cloud-backup>', dotAll: true),
+        '',
+      );
+      expect(privacyDataExtractionViolations(rules), [
+        contains('<cloud-backup> is missing'),
+      ]);
+    });
+
+    test('an exclude that only narrows a path does not count', () {
+      final rules = _rules().replaceFirst(
+        '<exclude domain="sharedpref" path="." />',
+        '<exclude domain="sharedpref" path="prefs.xml" />',
+      );
+      expect(privacyDataExtractionViolations(rules), [
+        contains('<cloud-backup> does not exclude domain "sharedpref"'),
+      ]);
     });
   });
 

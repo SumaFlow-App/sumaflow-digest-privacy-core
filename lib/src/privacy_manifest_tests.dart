@@ -66,6 +66,21 @@ const List<String> kDefaultTelemetryPackages = <String>[
   'facebook_app_events',
 ];
 
+/// The storage domains an Android data-extraction rules file can name. Every
+/// one must be excluded, from both cloud backup and device-to-device transfer,
+/// for nothing in app storage to leave the phone through Android's own backup.
+const List<String> kDataExtractionDomains = <String>[
+  'root',
+  'file',
+  'database',
+  'sharedpref',
+  'external',
+  'device_root',
+  'device_file',
+  'device_database',
+  'device_sharedpref',
+];
+
 /// Returns a violation string for every manifest rule [manifest] breaks.
 /// Empty means clean. Pure over the manifest's text so it can be unit-tested
 /// against both a compliant and a violating fixture.
@@ -76,6 +91,7 @@ List<String> privacyManifestViolations(
   List<String> internetRationaleMarkers = kDefaultInternetRationaleMarkers,
   bool requireCleartextDisabled = true,
   bool requireBackupDisabled = true,
+  bool requireDataExtractionRules = true,
 }) {
   final violations = <String>[];
 
@@ -123,6 +139,46 @@ List<String> privacyManifestViolations(
     );
   }
 
+  // Android 12+ ignores allowBackup for device-to-device transfer: without
+  // data-extraction rules, setting up a new phone copies app storage across.
+  if (requireDataExtractionRules &&
+      !manifest.contains('android:dataExtractionRules="@xml/')) {
+    violations.add(
+      'Android 12+ needs android:dataExtractionRules on <application>: '
+      'allowBackup="false" does not stop device-to-device transfer there.',
+    );
+  }
+
+  return violations;
+}
+
+/// Returns a violation string for every storage domain the data-extraction
+/// [rules] file fails to exclude from cloud backup or device transfer. Empty
+/// means nothing in app storage leaves through Android's own backup.
+List<String> privacyDataExtractionViolations(String rules) {
+  final violations = <String>[];
+  for (final section in const ['cloud-backup', 'device-transfer']) {
+    final match = RegExp(
+      '<$section(?:\\s[^>]*)?>(.*?)</$section>',
+      dotAll: true,
+    ).firstMatch(rules);
+    if (match == null) {
+      violations.add('<$section> is missing from the data-extraction rules.');
+      continue;
+    }
+    final body = match.group(1)!;
+    if (RegExp(r'<include\b').hasMatch(body)) {
+      violations.add('<$section> includes data; it must only exclude.');
+    }
+    for (final domain in kDataExtractionDomains) {
+      final excluded = RegExp(
+        '<exclude\\s+domain="$domain"\\s+path="\\."\\s*/>',
+      ).hasMatch(body);
+      if (!excluded) {
+        violations.add('<$section> does not exclude domain "$domain".');
+      }
+    }
+  }
   return violations;
 }
 
@@ -159,12 +215,14 @@ List<String> privacyTelemetryViolations(
 void privacyManifestTests({
   required String manifestPath,
   required String pubspecPath,
+  String? dataExtractionRulesPath,
   List<String> forbiddenPermissions = kDefaultForbiddenPermissions,
   List<String> requiredPermissions = const <String>[],
   List<String> internetRationaleMarkers = kDefaultInternetRationaleMarkers,
   List<String> telemetryPackages = kDefaultTelemetryPackages,
   bool requireCleartextDisabled = true,
   bool requireBackupDisabled = true,
+  bool requireDataExtractionRules = true,
 }) {
   group('PRIVACY: Android manifest', () {
     test('Manifest honours the permission + transport contract', () {
@@ -175,6 +233,7 @@ void privacyManifestTests({
         internetRationaleMarkers: internetRationaleMarkers,
         requireCleartextDisabled: requireCleartextDisabled,
         requireBackupDisabled: requireBackupDisabled,
+        requireDataExtractionRules: requireDataExtractionRules,
       );
       expect(
         violations,
@@ -182,6 +241,19 @@ void privacyManifestTests({
         reason: 'In $manifestPath:\n${violations.join('\n')}',
       );
     });
+
+    if (dataExtractionRulesPath != null) {
+      test('Android backup and device transfer exclude all app storage', () {
+        final violations = privacyDataExtractionViolations(
+          File(dataExtractionRulesPath).readAsStringSync(),
+        );
+        expect(
+          violations,
+          isEmpty,
+          reason: 'In $dataExtractionRulesPath:\n${violations.join('\n')}',
+        );
+      });
+    }
   });
 
   group('PRIVACY: pubspec dependencies', () {

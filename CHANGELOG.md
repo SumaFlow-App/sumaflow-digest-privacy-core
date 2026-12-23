@@ -1,5 +1,44 @@
 # Changelog
 
+## 0.3.0
+
+Moves the core to the December 2026 toolchain (Flutter 3.50.4, Dart 3.14,
+Riverpod 3.5, flutter_secure_storage 10.3) and closes two ways the master key
+could be lost.
+
+### Changed
+
+- **Secure storage moves from flutter_secure_storage 9.x to 10.3.** 10.x drops
+  the deprecated Jetpack Security backend. On the first access after the
+  upgrade it re-encrypts the values 9.x stored into its own cipher storage
+  (RSA/ECB/OAEP key wrapping, AES-256-GCM values); if that fails it keeps
+  reading the old store, so nothing is lost. 10.x is the last line that can
+  read what 9.x wrote: 11.x removed those readers, so consuming apps must ship
+  a 10.x build before they move to 11.x.
+- **`resetOnError` is now explicitly `false`.** 10.x made wipe-on-error the
+  default, which would delete the master key, and with it the whole encrypted
+  library, after a single transient Keystore failure. A failure now surfaces
+  as an error the app can retry.
+- `flutter_riverpod` ^3.5.0, `cryptography` ^2.9.0, `cryptography_flutter`
+  ^2.3.4, `crypto` ^3.0.8; SDK ^3.14.0. CI runs Flutter 3.50.4.
+
+### Added
+
+- **`MasterKeyManager(storage, hasEncryptedData: …)` fails closed.** When no
+  key is stored but the probe reports encrypted data (for example, the
+  database file exists), `getOrCreate()` throws
+  `MasterKeyUnavailableException` instead of generating a replacement key that
+  would leave that data permanently unreadable. Without a probe the old
+  behaviour is unchanged.
+- **Concurrent first-run callers share one key.** `getOrCreate()` memoizes the
+  load, so two callers on a first launch can no longer each generate and write
+  a different key. A failed load is not cached, so the next call retries.
+- `privacyDataExtractionViolations` and a `requireDataExtractionRules` manifest
+  rule (default on): Android 12+ ignores `allowBackup` for device-to-device
+  transfer, so the manifest must name data-extraction rules, and
+  `privacyManifestTests(dataExtractionRulesPath: …)` checks that the rules
+  exclude every storage domain from both cloud backup and device transfer.
+
 ## 0.2.0
 
 Catches the audit artifact up with what the Digest app actually enforces. The
