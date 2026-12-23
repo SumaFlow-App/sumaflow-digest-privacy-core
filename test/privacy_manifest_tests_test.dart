@@ -8,7 +8,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sumaflow_digest_privacy_core/testing.dart';
 
-/// A manifest matching the shipped Digest posture: on-device permissions only,
+/// A manifest matching the shipped Digest posture: on-device permissions only
+/// (the camera plugin's RECORD_AUDIO stripped from the merged manifest),
 /// INTERNET declared *with* its model-download rationale, cleartext and adb
 /// backup both off, and Google's datatransport upload backend removed.
 const _compliantManifest = '''
@@ -16,6 +17,8 @@ const _compliantManifest = '''
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <uses-permission android:name="android.permission.CAMERA"/>
+    <uses-permission android:name="android.permission.RECORD_AUDIO"
+        tools:node="remove"/>
     <!-- The single allowed outbound path: the optional, Wi-Fi gated AI model
          download from huggingface.co (model download only). -->
     <uses-permission android:name="android.permission.INTERNET"/>
@@ -91,6 +94,56 @@ void main() {
           ],
         ),
         contains(contains('RECORD_AUDIO')),
+      );
+    });
+
+    test('a forbidden permission stripped with tools:node="remove" passes', () {
+      // Either attribute order is the same instruction.
+      final reordered = _compliantManifest.replaceFirst(
+        '<uses-permission android:name="android.permission.RECORD_AUDIO"\n'
+            '        tools:node="remove"/>',
+        '<uses-permission tools:node="remove" '
+            'android:name="android.permission.RECORD_AUDIO"/>',
+      );
+      expect(reordered, isNot(_compliantManifest));
+      expect(
+        privacyManifestViolations(
+          reordered,
+          forbiddenPermissions: ['RECORD_AUDIO'],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('a forbidden permission named only in a comment passes', () {
+      final manifest = _compliantManifest.replaceFirst(
+        '</application>',
+        '</application>\n'
+            '<!-- <uses-permission '
+            'android:name="android.permission.READ_CONTACTS"/> -->',
+      );
+      expect(
+        privacyManifestViolations(
+          manifest,
+          forbiddenPermissions: ['READ_CONTACTS'],
+        ),
+        isEmpty,
+      );
+    });
+
+    test('flags a forbidden permission declared as uses-permission-sdk-23', () {
+      final manifest = _compliantManifest.replaceFirst(
+        '</application>',
+        '</application>\n'
+            '<uses-permission-sdk-23 '
+            'android:name="android.permission.READ_CONTACTS"/>',
+      );
+      expect(
+        privacyManifestViolations(
+          manifest,
+          forbiddenPermissions: ['READ_CONTACTS'],
+        ),
+        contains(contains('READ_CONTACTS')),
       );
     });
 

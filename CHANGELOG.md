@@ -45,6 +45,16 @@ could be lost.
   (`kDatatransportUploadBackend`, with `tools:node="remove"`) so the batches
   are dropped on the device instead.
 
+### Fixed
+
+- **A forbidden permission is judged by its `<uses-permission>` element, not by
+  any mention of its name.** An element carrying `tools:node="remove"` (either
+  attribute order) is the way an app strips a permission a plugin adds to the
+  merged manifest, and now passes; before, it failed the check, so apps had no
+  passing way to remove one. Comments no longer count, and
+  `<uses-permission-sdk-23>` declarations now do. (Digest needs this to strip
+  the camera plugin's RECORD_AUDIO, which only video recording uses.)
+
 ## 0.2.0
 
 Catches the audit artifact up with what the Digest app actually enforces. The

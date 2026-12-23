@@ -113,11 +113,12 @@ List<String> privacyManifestViolations(
   }
 
   for (final permission in forbiddenPermissions) {
-    if (manifest.contains('android.permission.$permission')) {
+    if (_declaresPermission(manifest, 'android.permission.$permission')) {
       violations.add(
         'PRIVACY VIOLATION: $permission is declared. This app does not require '
         'it. If you are adding it, update the privacy policy and architecture '
-        'page FIRST.',
+        'page FIRST. If a plugin brings it in, remove it from the merged '
+        'manifest with tools:node="remove".',
       );
     }
   }
@@ -175,6 +176,27 @@ List<String> privacyManifestViolations(
   }
 
   return violations;
+}
+
+/// Whether [manifest] declares the permission [name]: a `<uses-permission>`
+/// (or `<uses-permission-sdk-23>`) element for it that is not a
+/// `tools:node="remove"` instruction. Comments are ignored. A removal element
+/// is how an app strips a permission a plugin adds to the merged manifest
+/// (e.g. the camera plugin's RECORD_AUDIO, which only video recording uses).
+bool _declaresPermission(String manifest, String name) {
+  final code = manifest.replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
+  final elements = RegExp(
+    r'<uses-permission(?:-sdk-23)?\b[^>]*>',
+    dotAll: true,
+  );
+  return elements
+      .allMatches(code)
+      .map((m) => m.group(0)!)
+      .any(
+        (e) =>
+            e.contains('android:name="$name"') &&
+            !e.contains('tools:node="remove"'),
+      );
 }
 
 /// Whether [manifest] has a `<meta-data>` element named [name] that carries
