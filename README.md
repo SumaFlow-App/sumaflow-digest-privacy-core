@@ -23,7 +23,7 @@ core's structure; it does not reference it.
 | `crypto/aead_file.dart` | AES-256-GCM at-rest file encryption (`[nonce][mac][ciphertext]`). |
 | `crypto/content_hash.dart` | SHA-256 for export audit-log fingerprints. |
 | `storage/secure_storage.dart` | The one shared Keystore-backed `flutter_secure_storage` config. |
-| `testing.dart` → `privacy_manifest_tests.dart` | App-agnostic manifest/pubspec regression tests (forbidden permissions, INTERNET rationale, cleartext off, adb backup off, no telemetry). |
+| `testing.dart` → `privacy_manifest_tests.dart` | App-agnostic manifest/pubspec regression tests (forbidden permissions, INTERNET rationale, cleartext off, adb backup off, cloud backup and device transfer excluded, Google's datatransport upload backend and the emoji font download switched off, no telemetry). |
 | `testing.dart` → `privacy_source_scan_tests.dart` | Scans the app's own Dart source for networking APIs and any non-allowlisted host. |
 | `testing.dart` → `privacy_asserting_http_overrides.dart` | `HttpOverrides` that fails any test the moment an `HttpClient` is created. |
 
@@ -48,8 +48,8 @@ Each clause maps to a check you can run:
 | No endpoint but the model host appears in app source | `privacySourceScanTests` — host allowlist + a ban on `package:http/`, `HttpClient(`, sockets |
 | INTERNET is declared *and disclosed* | `privacyManifestTests` — the rationale must be documented in the manifest itself |
 | Nothing sensor- or network-adjacent creeps in | `privacyManifestTests` — forbidden-permission list |
-| The encrypted store can't be pulled off the device | `privacyManifestTests` — `allowBackup="false"`, `usesCleartextTraffic="false"` |
-| No third-party SDK phones home | `privacyManifestTests` — known-telemetry denylist |
+| The encrypted store can't be pulled off the device | `privacyManifestTests` — `allowBackup="false"`, `usesCleartextTraffic="false"`, and data-extraction rules that exclude every storage domain from cloud backup and device transfer |
+| No third-party SDK phones home | `privacyManifestTests` — known-telemetry denylist, plus the merged-manifest removals: Google's datatransport upload backend (ML Kit / Play Billing usage logs) and the AndroidX emoji initializer (a Play services font download at launch) |
 | Flows that must be silent stay silent | `PrivacyAssertingHttpOverrides` |
 
 The assertion logic is factored into pure functions
@@ -78,7 +78,7 @@ import 'package:sumaflow_digest_privacy_core/sumaflow_digest_privacy_core.dart';
 ```
 
 Registering the privacy gate in the consuming app's `test/` directory — this is
-the whole of Digest's `test/privacy_manifest_test.dart`:
+Digest's `test/privacy_manifest_test.dart`, comments aside:
 
 ```dart
 import 'package:sumaflow_digest_privacy_core/testing.dart';
@@ -88,6 +88,8 @@ void main() {
   privacyManifestTests(
     manifestPath: 'android/app/src/main/AndroidManifest.xml',
     pubspecPath: 'pubspec.yaml',
+    dataExtractionRulesPath:
+        'android/app/src/main/res/xml/data_extraction_rules.xml',
     // Digest is a document app: no recording path exists, and none may appear.
     forbiddenPermissions: const ['RECORD_AUDIO', ...kDefaultForbiddenPermissions],
     requiredPermissions: const ['android.permission.CAMERA'],

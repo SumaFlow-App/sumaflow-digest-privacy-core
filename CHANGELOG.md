@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.3.0
+
+Moves the core to the December 2026 toolchain (Flutter 3.50.4, Dart 3.14,
+Riverpod 3.5, flutter_secure_storage 10.3.4) and closes two ways the master key
+could be lost.
+
+### Changed
+
+- **Secure storage moves from flutter_secure_storage 9.x to 10.3.4.** 10.x drops
+  the deprecated Jetpack Security backend. On the first access after the
+  upgrade it re-encrypts the values 9.x stored into its own cipher storage
+  (RSA/ECB/OAEP key wrapping, AES-256-GCM values); if that fails it keeps
+  reading the old store, so nothing is lost. 10.x is the last line that can
+  read what 9.x wrote: 11.x removed those readers, so consuming apps must ship
+  a 10.x build before they move to 11.x.
+- **`resetOnError` is now explicitly `false`.** 10.x made wipe-on-error the
+  default, which would delete the master key, and with it the whole encrypted
+  library, after a single transient Keystore failure. A failure now surfaces
+  as an error the app can retry.
+- `flutter_riverpod` ^3.5.0, `cryptography` ^2.9.0, `cryptography_flutter`
+  ^2.3.4, `crypto` ^3.0.8; SDK ^3.14.0. CI runs Flutter 3.50.4.
+
+### Added
+
+- **`MasterKeyManager(storage, hasEncryptedData: …)` fails closed.** When no
+  key is stored but the probe reports encrypted data (for example, the
+  database file exists), `getOrCreate()` throws
+  `MasterKeyUnavailableException` instead of generating a replacement key that
+  would leave that data permanently unreadable. Without a probe the old
+  behaviour is unchanged.
+- **Concurrent first-run callers share one key.** `getOrCreate()` memoizes the
+  load, so two callers on a first launch can no longer each generate and write
+  a different key. A failed load is not cached, so the next call retries.
+- `privacyDataExtractionViolations` and a `requireDataExtractionRules` manifest
+  rule (default on): Android 12+ ignores `allowBackup` for device-to-device
+  transfer, so the manifest must name data-extraction rules, and
+  `privacyManifestTests(dataExtractionRulesPath: …)` checks that the rules
+  exclude every storage domain from both cloud backup and device transfer.
+- A `requireDatatransportUploadRemoved` manifest rule (default on). ML Kit and
+  Play Billing log usage and diagnostics through Google's datatransport
+  runtime, which uploads them to firebaselogging.googleapis.com from the app's
+  own process. The manifest must remove the runtime's upload backend
+  (`kDatatransportUploadBackend`, with `tools:node="remove"`) so the batches
+  are dropped on the device instead.
+- A `requireEmojiFontDownloadRemoved` manifest rule (default on). AppCompat
+  pulls in AndroidX emoji2, whose startup initializer asks Google Play services
+  for the downloadable emoji font; Play services then downloads about 2.9 MB
+  over the network for the app at first launch, before the user has done
+  anything. A Flutter app draws text with its own fonts and never uses that
+  font. The manifest must remove `kEmojiCompatInitializer` from
+  `androidx.startup.InitializationProvider` (with `tools:node="remove"`).
+  Removals written only inside comments no longer count for either meta-data
+  rule.
+
+### Fixed
+
+- **A forbidden permission is judged by its `<uses-permission>` element, not by
+  any mention of its name.** An element carrying `tools:node="remove"` (either
+  attribute order) is the way an app strips a permission a plugin adds to the
+  merged manifest, and now passes; before, it failed the check, so apps had no
+  passing way to remove one. Comments no longer count, and
+  `<uses-permission-sdk-23>` declarations now do. (Digest needs this to strip
+  the camera plugin's RECORD_AUDIO, which only video recording uses.)
+
 ## 0.2.0
 
 Catches the audit artifact up with what the Digest app actually enforces. The

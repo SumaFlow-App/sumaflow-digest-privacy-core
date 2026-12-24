@@ -3,25 +3,34 @@ description: >-
   Privacy-critical modules of SumaFlow Digest — open-sourced under MIT so the
   on-device, no-cloud privacy contract (PRD §13, TECHSPEC §10) is independently
   verifiable.
-version: 0.2.0
+version: 0.3.0
 homepage: https://github.com/SumaFlow-App/sumaflow-digest-privacy-core
 # Consumed by the main Digest app (private repo) via a pinned git `ref`, not a
 # path dependency. Separate from sumaflow-minutes-privacy-core by design —
 # separation of duties: each app owns and audits its own privacy core.
 publish_to: 'none'
 
+# Same Flutter line as the consuming app (3.50.4 / Dart 3.14), so a green run
+# here means the code compiles where it ships.
 environment:
-  sdk: ^3.11.3
-  flutter: ">=1.17.0"
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
     sdk: flutter
-  flutter_riverpod: ^2.6.1  # crypto/key providers — matches the consuming app
-  cryptography: ^2.7.0            # AES-256-GCM at-rest encryption + HKDF
-  cryptography_flutter: ^2.3.2    # Platform-native AES-GCM / HMAC delegate
-  flutter_secure_storage: ^9.2.2  # Android Keystore master-key store
-  crypto: ^3.0.6                  # SHA-256 for the export audit hash
+  flutter_riverpod: ^3.5.0  # crypto/key providers — matches the consuming app
+  cryptography: ^2.9.0            # AES-256-GCM at-rest encryption + HKDF
+  cryptography_flutter: ^2.3.4    # Platform-native AES-GCM / HMAC delegate
+  # Android Keystore master-key store. Held at 10.x on purpose: 10.x is the
+  # last line that can still READ what 9.x wrote (EncryptedSharedPreferences,
+  # RSA/ECB/PKCS1 key wrapping) and migrates it, in place, to the cipher
+  # storage 11.x expects. 11.0 deleted those readers, so an install that jumps
+  # from a 9.x build straight to an 11.x build can no longer read its own
+  # master key. Move to 11.x only after a 10.x release has run on the installed
+  # base. See lib/src/storage/secure_storage.dart.
+  flutter_secure_storage: ^10.3.4
+  crypto: ^3.0.8                  # SHA-256 for the export audit hash
   # flutter_test is a *runtime* dependency on purpose: privacyManifestTests()
   # and the HTTP-asserting override live in lib/ (exported via testing.dart) so
   # any consuming app can run them through `flutter test`.

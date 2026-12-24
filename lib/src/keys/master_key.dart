@@ -14,13 +14,47 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../storage/secure_storage.dart';
 
+/// The app-wide master-key manager. Consuming apps should override it with a
+/// [MasterKeyManager] that has a `hasEncryptedData` probe, so a lost key fails
+/// closed instead of silently replacing the user's data key (see
+/// [MasterKeyUnavailableException]).
 final masterKeyManagerProvider = Provider<MasterKeyManager>(
   (ref) => MasterKeyManager(appSecureStorage),
 );
 
+/// The master key could not be found, but data encrypted under it already
+/// exists.
+///
+/// On a true first run there is no key and nothing encrypted yet, so the
+/// manager generates a key. A missing key *next to* encrypted data means the
+/// key was lost or is temporarily unreadable. Generating a new one there would
+/// make every encrypted byte permanently unreadable, and would hide that it had
+/// happened. The manager refuses instead and throws this, so the app can say
+/// what happened and let the user try again.
+class MasterKeyUnavailableException implements Exception {
+  const MasterKeyUnavailableException();
+
+  @override
+  String toString() =>
+      'MasterKeyUnavailableException: the master key is missing but encrypted '
+      'data already exists; refusing to generate a replacement key.';
+}
+
 class MasterKeyManager {
-  MasterKeyManager(this._storage);
+  /// [hasEncryptedData] answers "does anything encrypted under the master key
+  /// already exist?" (for example: is the SQLCipher database file on disk?).
+  /// It is consulted only when no key is stored. Without it the manager can't
+  /// tell a first run from a lost key and always generates.
+  MasterKeyManager(this._storage, {this._hasEncryptedData});
+
   final FlutterSecureStorage _storage;
+  final Future<bool> Function()? _hasEncryptedData;
+
+  /// The key, once loaded or created. Shared by concurrent callers, so a first
+  /// launch that opens the database and an encrypted file at the same moment
+  /// creates ONE key, not two racing writes where the loser's data becomes
+  /// unreadable. Cleared on failure so the next call can retry.
+  Future<SecretKey>? _key;
 
   /// Secure-storage key under which the persisted master key lives. Namespaced
   /// to Digest so it never collides with a sibling app's key (separation of
@@ -30,10 +64,28 @@ class MasterKeyManager {
 
   /// Returns the 32-byte master key, generating it on first call.
   /// The key never leaves the device's Keystore-backed storage.
+  ///
+  /// Throws [MasterKeyUnavailableException] when no key is stored but
+  /// encrypted data exists, and rethrows storage errors as they are: a
+  /// failure is never answered by creating a new key.
   Future<SecretKey> getOrCreate() async {
+    final pending = _key ??= _loadOrCreate();
+    try {
+      return await pending;
+    } catch (_) {
+      if (identical(_key, pending)) _key = null;
+      rethrow;
+    }
+  }
+
+  Future<SecretKey> _loadOrCreate() async {
     final existing = await _storage.read(key: masterKeyStorageKey);
     if (existing != null) {
       return SecretKey(base64Decode(existing));
+    }
+    final probe = _hasEncryptedData;
+    if (probe != null && await probe()) {
+      throw const MasterKeyUnavailableException();
     }
     // `AesGcm.with256bits().newSecretKey()` draws 256 bits from the platform
     // CSPRNG — never `dart:math` Random, which is not secure.
@@ -55,6 +107,7 @@ class MasterKeyManager {
       key: masterKeyStorageKey,
       value: base64Encode(keyBytes),
     );
+    _key = null; // the next read loads the restored key
   }
 
   /// Derives a purpose-specific subkey via HKDF-SHA256.

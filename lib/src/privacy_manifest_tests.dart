@@ -66,6 +66,41 @@ const List<String> kDefaultTelemetryPackages = <String>[
   'facebook_app_events',
 ];
 
+/// The meta-data that registers the upload backend (CCT) of Google's
+/// datatransport runtime. Libraries such as ML Kit and Play Billing log usage
+/// and diagnostics through that runtime, which uploads the batches to
+/// firebaselogging.googleapis.com from the app's own process. An app manifest
+/// that removes this entry (`tools:node="remove"`) leaves the runtime with no
+/// backend, so it drops every batch instead of uploading it; the libraries
+/// themselves keep working.
+const String kDatatransportUploadBackend =
+    'backend:com.google.android.datatransport.cct.CctBackendFactory';
+
+/// androidx.emoji2's startup initializer (arrives with androidx.appcompat).
+/// At every app start it asks Google Play services for the downloadable emoji
+/// font, which Play services fetches over the network and charges to the app,
+/// about 2.9 MB on first launch, before the user does anything. A Flutter app
+/// draws text with its own fonts and never uses it. Removing this meta-data
+/// from `androidx.startup.InitializationProvider` stops the request; the
+/// other startup initializers keep running.
+const String kEmojiCompatInitializer =
+    'androidx.emoji2.text.EmojiCompatInitializer';
+
+/// The storage domains an Android data-extraction rules file can name. Every
+/// one must be excluded, from both cloud backup and device-to-device transfer,
+/// for nothing in app storage to leave the phone through Android's own backup.
+const List<String> kDataExtractionDomains = <String>[
+  'root',
+  'file',
+  'database',
+  'sharedpref',
+  'external',
+  'device_root',
+  'device_file',
+  'device_database',
+  'device_sharedpref',
+];
+
 /// Returns a violation string for every manifest rule [manifest] breaks.
 /// Empty means clean. Pure over the manifest's text so it can be unit-tested
 /// against both a compliant and a violating fixture.
@@ -76,6 +111,9 @@ List<String> privacyManifestViolations(
   List<String> internetRationaleMarkers = kDefaultInternetRationaleMarkers,
   bool requireCleartextDisabled = true,
   bool requireBackupDisabled = true,
+  bool requireDataExtractionRules = true,
+  bool requireDatatransportUploadRemoved = true,
+  bool requireEmojiFontDownloadRemoved = true,
 }) {
   final violations = <String>[];
 
@@ -86,11 +124,12 @@ List<String> privacyManifestViolations(
   }
 
   for (final permission in forbiddenPermissions) {
-    if (manifest.contains('android.permission.$permission')) {
+    if (_declaresPermission(manifest, 'android.permission.$permission')) {
       violations.add(
         'PRIVACY VIOLATION: $permission is declared. This app does not require '
         'it. If you are adding it, update the privacy policy and architecture '
-        'page FIRST.',
+        'page FIRST. If a plugin brings it in, remove it from the merged '
+        'manifest with tools:node="remove".',
       );
     }
   }
@@ -123,6 +162,110 @@ List<String> privacyManifestViolations(
     );
   }
 
+  // Android 12+ ignores allowBackup for device-to-device transfer: without
+  // data-extraction rules, setting up a new phone copies app storage across.
+  if (requireDataExtractionRules &&
+      !manifest.contains('android:dataExtractionRules="@xml/')) {
+    violations.add(
+      'Android 12+ needs android:dataExtractionRules on <application>: '
+      'allowBackup="false" does not stop device-to-device transfer there.',
+    );
+  }
+
+  // Third-party SDKs (ML Kit, Play Billing) carry their own telemetry
+  // uploader; the manifest has to switch it off, or usage data leaves the
+  // phone however private the app's own code is.
+  if (requireDatatransportUploadRemoved &&
+      !_removesMetaData(manifest, kDatatransportUploadBackend)) {
+    violations.add(
+      "Google's datatransport upload backend must be removed: add "
+      '<meta-data android:name="$kDatatransportUploadBackend" '
+      'tools:node="remove" /> inside a TransportBackendDiscovery <service> '
+      'with tools:node="merge", or ML Kit / Play Billing usage logs are '
+      'uploaded from this app.',
+    );
+  }
+
+  // Same shape, for a download rather than an upload: emoji2's initializer
+  // makes Play services fetch a font on the app's behalf at every start.
+  if (requireEmojiFontDownloadRemoved &&
+      !_removesMetaData(manifest, kEmojiCompatInitializer)) {
+    violations.add(
+      'The emoji font download must be switched off: add '
+      '<meta-data android:name="$kEmojiCompatInitializer" '
+      'tools:node="remove" /> inside an androidx.startup.InitializationProvider '
+      '<provider> with tools:node="merge", or Google Play services downloads '
+      'the emoji-compat font for this app at launch.',
+    );
+  }
+
+  return violations;
+}
+
+/// Whether [manifest] declares the permission [name]: a `<uses-permission>`
+/// (or `<uses-permission-sdk-23>`) element for it that is not a
+/// `tools:node="remove"` instruction. Comments are ignored. A removal element
+/// is how an app strips a permission a plugin adds to the merged manifest
+/// (e.g. the camera plugin's RECORD_AUDIO, which only video recording uses).
+bool _declaresPermission(String manifest, String name) {
+  final code = manifest.replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
+  final elements = RegExp(
+    r'<uses-permission(?:-sdk-23)?\b[^>]*>',
+    dotAll: true,
+  );
+  return elements
+      .allMatches(code)
+      .map((m) => m.group(0)!)
+      .any(
+        (e) =>
+            e.contains('android:name="$name"') &&
+            !e.contains('tools:node="remove"'),
+      );
+}
+
+/// Whether [manifest] has a `<meta-data>` element named [name] that carries
+/// `tools:node="remove"`, in either attribute order.
+bool _removesMetaData(String manifest, String name) {
+  // Comments first: a removal that is only written down does nothing.
+  final code = manifest.replaceAll(RegExp(r'<!--.*?-->', dotAll: true), '');
+  final elements = RegExp(r'<meta-data\b[^>]*>', dotAll: true);
+  return elements
+      .allMatches(code)
+      .map((m) => m.group(0)!)
+      .any(
+        (e) =>
+            e.contains('android:name="$name"') &&
+            e.contains('tools:node="remove"'),
+      );
+}
+
+/// Returns a violation string for every storage domain the data-extraction
+/// [rules] file fails to exclude from cloud backup or device transfer. Empty
+/// means nothing in app storage leaves through Android's own backup.
+List<String> privacyDataExtractionViolations(String rules) {
+  final violations = <String>[];
+  for (final section in const ['cloud-backup', 'device-transfer']) {
+    final match = RegExp(
+      '<$section(?:\\s[^>]*)?>(.*?)</$section>',
+      dotAll: true,
+    ).firstMatch(rules);
+    if (match == null) {
+      violations.add('<$section> is missing from the data-extraction rules.');
+      continue;
+    }
+    final body = match.group(1)!;
+    if (RegExp(r'<include\b').hasMatch(body)) {
+      violations.add('<$section> includes data; it must only exclude.');
+    }
+    for (final domain in kDataExtractionDomains) {
+      final excluded = RegExp(
+        '<exclude\\s+domain="$domain"\\s+path="\\."\\s*/>',
+      ).hasMatch(body);
+      if (!excluded) {
+        violations.add('<$section> does not exclude domain "$domain".');
+      }
+    }
+  }
   return violations;
 }
 
@@ -159,12 +302,16 @@ List<String> privacyTelemetryViolations(
 void privacyManifestTests({
   required String manifestPath,
   required String pubspecPath,
+  String? dataExtractionRulesPath,
   List<String> forbiddenPermissions = kDefaultForbiddenPermissions,
   List<String> requiredPermissions = const <String>[],
   List<String> internetRationaleMarkers = kDefaultInternetRationaleMarkers,
   List<String> telemetryPackages = kDefaultTelemetryPackages,
   bool requireCleartextDisabled = true,
   bool requireBackupDisabled = true,
+  bool requireDataExtractionRules = true,
+  bool requireDatatransportUploadRemoved = true,
+  bool requireEmojiFontDownloadRemoved = true,
 }) {
   group('PRIVACY: Android manifest', () {
     test('Manifest honours the permission + transport contract', () {
@@ -175,6 +322,9 @@ void privacyManifestTests({
         internetRationaleMarkers: internetRationaleMarkers,
         requireCleartextDisabled: requireCleartextDisabled,
         requireBackupDisabled: requireBackupDisabled,
+        requireDataExtractionRules: requireDataExtractionRules,
+        requireDatatransportUploadRemoved: requireDatatransportUploadRemoved,
+        requireEmojiFontDownloadRemoved: requireEmojiFontDownloadRemoved,
       );
       expect(
         violations,
@@ -182,6 +332,19 @@ void privacyManifestTests({
         reason: 'In $manifestPath:\n${violations.join('\n')}',
       );
     });
+
+    if (dataExtractionRulesPath != null) {
+      test('Android backup and device transfer exclude all app storage', () {
+        final violations = privacyDataExtractionViolations(
+          File(dataExtractionRulesPath).readAsStringSync(),
+        );
+        expect(
+          violations,
+          isEmpty,
+          reason: 'In $dataExtractionRulesPath:\n${violations.join('\n')}',
+        );
+      });
+    }
   });
 
   group('PRIVACY: pubspec dependencies', () {
